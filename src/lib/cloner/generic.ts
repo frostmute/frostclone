@@ -37,14 +37,31 @@ export async function processGenericSite(
       if (res.ok) {
         let text = await res.text();
 
-        // Rewrite relative URLs inside CSS to absolute target URLs
+        // Rewrite relative URLs inside CSS to local assets if found, or absolute target URLs
+        const fontMatches = [...text.matchAll(/url\((['"]?)([^'")]+)\1\)/gi)];
+        for (const fm of fontMatches) {
+          const rawFontUrl = fm[2];
+          if (!rawFontUrl.startsWith("http://") && !rawFontUrl.startsWith("https://") && !rawFontUrl.startsWith("data:")) {
+            try {
+              const fontFileName = path.basename(new URL(rawFontUrl, cssUrl).pathname);
+              const remoteFontUrl = new URL(rawFontUrl, cssUrl).href;
+              const localFontDest = path.join(destDir, "public/assets", fontFileName);
+              const fontRes = await fetch(remoteFontUrl);
+              if (fontRes.ok) {
+                await fs.writeFile(localFontDest, Buffer.from(await fontRes.arrayBuffer()));
+                emitLog({ level: "info", message: `Extracted font asset: ${fontFileName}`, timestamp: Date.now() });
+              }
+            } catch {}
+          }
+        }
+
         text = text.replace(/url\((['"]?)([^'")]+)\1\)/gi, (match, quote, relPath) => {
           if (relPath.startsWith("http://") || relPath.startsWith("https://") || relPath.startsWith("data:")) {
             return match;
           }
           try {
-            const absoluteAssetUrl = new URL(relPath, cssUrl).href;
-            return `url(${quote}${absoluteAssetUrl}${quote})`;
+            const fontFileName = path.basename(new URL(relPath, cssUrl).pathname);
+            return `url(${quote}/assets/${fontFileName}${quote})`;
           } catch {
             return match;
           }
@@ -90,9 +107,13 @@ export async function processGenericSite(
       if (res.ok) {
         let scriptContent = await res.text();
 
-        // Detect embedded relative image strings (e.g. src:"/images/foo.jpg") and download them locally
-        const embeddedImageMatches = [...scriptContent.matchAll(/src:\s*["'](\/images\/[^"']+)["']/g)].map(m => m[1]);
-        for (const relImg of embeddedImageMatches) {
+        // Detect embedded relative image strings (e.g. src:"/images/foo.jpg" or "images/foo.jpg") and download them locally
+        const embeddedImageMatches = [
+          ...scriptContent.matchAll(/(?:src:\s*|["'`])(\/?images\/[^"'`\s<>]+\.(?:jpg|jpeg|png|svg|webp|gif))["'`]/gi)
+        ].map(m => m[1].startsWith("/") ? m[1] : `/${m[1]}`);
+
+        const uniqueImgs = [...new Set(embeddedImageMatches)];
+        for (const relImg of uniqueImgs) {
           try {
             const remoteImgUrl = new URL(`.${relImg}`, targetUrl).href;
             const localImgDest = path.join(destDir, "public", relImg);
@@ -100,14 +121,14 @@ export async function processGenericSite(
             const imgRes = await fetch(remoteImgUrl);
             if (imgRes.ok) {
               await fs.writeFile(localImgDest, Buffer.from(await imgRes.arrayBuffer()));
+              emitLog({ level: "info", message: `Extracted asset: ${relImg}`, timestamp: Date.now() });
             }
           } catch {}
         }
 
-        // Rewrite relative asset imports/fetches inside the script to absolute target URLs
+        // Rewrite relative asset imports/fetches inside the script to local /assets/ or absolute
         scriptContent = scriptContent.replace(/["']\.\/assets\/([^"']+)["']/g, (m, p) => {
-          const absUrl = new URL(`./assets/${p}`, targetUrl).href;
-          return `"${absUrl}"`;
+          return `"/assets/${p}"`;
         });
 
         await fs.writeFile(path.join(destDir, "public/assets", fileName), scriptContent);
