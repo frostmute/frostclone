@@ -3,9 +3,9 @@ import path from "node:path";
 import os from "node:os";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import type { CloneRequest, CloneProgressEvent, CloneLogEntry } from "./types.ts";
-import { processCargoSite } from "./cargo.ts";
-import { processGenericSite } from "./generic.ts";
+import type { CloneRequest, CloneProgressEvent, CloneLogEntry } from "./types";
+import { processCargoSite } from "./cargo";
+import { processGenericSite } from "./generic";
 
 const execAsync = promisify(exec);
 
